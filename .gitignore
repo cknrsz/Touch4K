@@ -13,3 +13,7 @@ android/.idea/
 *.iml
 .DS_Store
 Thumbs.db
+
+# NotebookLM bundle output
+*_for_notebook.md
+*_for_notebook.txt

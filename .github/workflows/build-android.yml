@@ -3,8 +3,12 @@ name: Build Android APK
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -29,16 +33,37 @@ jobs:
         working-directory: android
         run: gradle assembleDebug assembleRelease --no-daemon
 
-      - name: Upload Debug APK
+      - name: Prepare named APKs
+        run: |
+          mkdir -p release-assets
+          cp android/app/build/outputs/apk/release/app-release.apk release-assets/Touch4K-release.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-assets/Touch4K-debug.apk
+
+      - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: rhythm4k-pad-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: release-assets/Touch4K-debug.apk
           if-no-files-found: error
 
-      - name: Upload Release APK
+      - name: Upload Release APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: rhythm4k-pad-release-apk
-          path: android/app/build/outputs/apk/release/app-release.apk
+          path: release-assets/Touch4K-release.apk
           if-no-files-found: error
+
+      - name: Publish APKs to GitHub Release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'Touch4K Latest Build' }}
+          body: |
+            自动构建的安卓客户端 APK（最低支持 Android 10 / API 29）：
+            - **Touch4K-release.apk**（推荐安装，已签名且开启 R8 极致优化）
+            - **Touch4K-debug.apk**（调试版，保留完整日志符号）
+          make_latest: true
+          files: |
+            release-assets/Touch4K-release.apk
+            release-assets/Touch4K-debug.apk
