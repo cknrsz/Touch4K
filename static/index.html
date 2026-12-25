@@ -1,0 +1,1431 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#080a0f" />
+  <title>4K 音游低延迟虚拟键盘</title>
+  <style>
+    :root {
+      --bg: #080a0f;
+      --lane-bg-outer: #0d111a;
+      --lane-bg-inner: #101522;
+      --lane-border: rgba(255, 255, 255, 0.14);
+      --accent-outer: #38bdf8;
+      --accent-outer-glow: rgba(56, 189, 248, 0.42);
+      --accent-inner: #a78bfa;
+      --accent-inner-glow: rgba(167, 139, 250, 0.42);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      overscroll-behavior: none;
+      position: fixed;
+      inset: 0;
+    }
+
+    /* Root container: rotates 180deg cleanly as a unit when flipped */
+    #app {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+      transform-origin: center center;
+      background: var(--bg);
+    }
+
+    #app.flipped {
+      transform: rotate(180deg);
+    }
+
+    /* ==================== 4K Touch Pad ==================== */
+    #pad {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    .key-lane {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      border-right: 1px solid var(--lane-border);
+      /* ZERO transition delay for instant visual feedback */
+      transition: none !important;
+      will-change: background-color;
+    }
+
+    .key-lane:last-of-type {
+      border-right: none;
+    }
+
+    .key-lane[data-key="0"],
+    .key-lane[data-key="3"] {
+      background: var(--lane-bg-outer);
+      --lane-accent: var(--accent-outer);
+      --lane-glow: var(--accent-outer-glow);
+    }
+
+    .key-lane[data-key="1"],
+    .key-lane[data-key="2"] {
+      background: var(--lane-bg-inner);
+      --lane-accent: var(--accent-inner);
+      --lane-glow: var(--accent-inner-glow);
+    }
+
+    /* Top & bottom accent strips (instantaneous) */
+    .key-lane::before,
+    .key-lane::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 5px;
+      background: var(--lane-accent);
+      opacity: 0.22;
+      pointer-events: none;
+      transition: none !important;
+    }
+    .key-lane::before { top: 0; }
+    .key-lane::after { bottom: 0; }
+
+    .key-lane.pressed {
+      background: linear-gradient(
+        180deg,
+        var(--lane-glow) 0%,
+        rgba(255, 255, 255, 0.14) 50%,
+        var(--lane-glow) 100%
+      );
+    }
+
+    .key-lane.pressed::before,
+    .key-lane.pressed::after {
+      opacity: 1;
+      height: 8px;
+    }
+
+    .key-label {
+      font-size: clamp(28px, 7vh, 56px);
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      color: rgba(255, 255, 255, 0.26);
+      pointer-events: none;
+      transition: none !important;
+    }
+
+    .key-lane.pressed .key-label {
+      color: #ffffff;
+      text-shadow: 0 0 18px var(--lane-accent);
+    }
+
+    .key-pct {
+      display: none;
+      margin-top: 8px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      background: rgba(0, 0, 0, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #f8fafc;
+      pointer-events: none;
+    }
+
+    #app.mode-edit .key-pct {
+      display: inline-block;
+    }
+
+    #app.mode-edit .key-lane {
+      background-image: repeating-linear-gradient(
+        -45deg,
+        rgba(255, 255, 255, 0.025) 0px,
+        rgba(255, 255, 255, 0.025) 8px,
+        transparent 8px,
+        transparent 16px
+      );
+    }
+
+    /* ==================== Edit Mode Divider Handles ==================== */
+    .divider {
+      display: none;
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 48px;
+      margin-left: -24px;
+      z-index: 20;
+      cursor: ew-resize;
+      pointer-events: none;
+    }
+
+    #app.mode-edit .divider {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: auto;
+    }
+
+    .divider-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      width: 3px;
+      margin-left: -1.5px;
+      background: #38bdf8;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.8);
+      pointer-events: none;
+    }
+
+    .divider[data-divider="1"] .divider-line {
+      background: #f59e0b;
+      box-shadow: 0 0 10px rgba(245, 158, 11, 0.8);
+    }
+
+    .divider-knob {
+      position: relative;
+      z-index: 2;
+      width: 28px;
+      height: 64px;
+      border-radius: 14px;
+      background: #0f172a;
+      border: 2px solid #38bdf8;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.65);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      pointer-events: none;
+    }
+
+    .divider[data-divider="1"] .divider-knob {
+      border-color: #f59e0b;
+    }
+
+    .divider.dragging .divider-knob {
+      transform: scale(1.12);
+      background: #1e293b;
+    }
+
+    .divider-knob span {
+      display: block;
+      width: 12px;
+      height: 2px;
+      border-radius: 2px;
+      background: #e2e8f0;
+    }
+
+    .divider-tag {
+      position: absolute;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+      color: #f8fafc;
+      pointer-events: none;
+    }
+
+    /* ==================== Edit Mode Top Toolbar ==================== */
+    #edit-toolbar {
+      display: none;
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 30;
+      padding: 8px 12px;
+      background: rgba(10, 14, 23, 0.92);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(8px);
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    #app.mode-edit #edit-toolbar {
+      display: flex;
+    }
+
+    .toolbar-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--err);
+      flex-shrink: 0;
+    }
+    .status-dot.connected { background: var(--ok); }
+    .status-dot.connecting { background: var(--warn); }
+
+    .btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(30, 41, 59, 0.92);
+      color: #f8fafc;
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      line-height: 1.2;
+    }
+
+    .btn:active {
+      transform: scale(0.96);
+    }
+
+    .btn-primary {
+      background: #0284c7;
+      border-color: #38bdf8;
+      color: #ffffff;
+    }
+
+    .btn-active {
+      background: #7c3aed;
+      border-color: #c4b5fd;
+    }
+
+    .btn-danger {
+      background: rgba(153, 27, 27, 0.75);
+      border-color: rgba(248, 113, 113, 0.5);
+    }
+
+    /* ==================== Game Mode Anti-Misclick Top Pill ==================== */
+    #menu-trigger {
+      display: flex;
+      position: absolute;
+      top: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 25;
+      height: 24px;
+      min-width: 118px;
+      padding: 0 12px;
+      border-radius: 0 0 10px 10px;
+      background: rgba(15, 23, 42, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-top: none;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      color: rgba(226, 232, 240, 0.72);
+      overflow: hidden;
+      cursor: pointer;
+    }
+
+    #app.mode-edit #menu-trigger {
+      display: none;
+    }
+
+    #menu-trigger-fill {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 0%;
+      background: rgba(56, 189, 248, 0.55);
+      pointer-events: none;
+    }
+
+    #menu-trigger-label {
+      position: relative;
+      z-index: 1;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      pointer-events: none;
+    }
+
+    /* ==================== Modal Overlay (Quick Menu & Latency Panel) ==================== */
+    .modal-backdrop {
+      display: none;
+      position: absolute;
+      inset: 0;
+      z-index: 50;
+      background: rgba(4, 6, 12, 0.76);
+      backdrop-filter: blur(6px);
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-card {
+      width: min(460px, 94%);
+      max-height: 92%;
+      overflow-y: auto;
+      background: #0f172a;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.65);
+    }
+
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+
+    .modal-title {
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .menu-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .menu-grid .btn {
+      padding: 12px 10px;
+      font-size: 14px;
+      text-align: center;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .stat-box {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: 10px;
+      padding: 8px 10px;
+      text-align: center;
+    }
+
+    .stat-label {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 3px;
+    }
+
+    .stat-val {
+      font-size: 15px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: #f8fafc;
+    }
+
+    .burst-box {
+      background: rgba(2, 132, 199, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      font-size: 12px;
+      line-height: 1.6;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .modal-actions {
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+    }
+
+    /* Toast */
+    #toast {
+      position: absolute;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 60;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 600;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+      white-space: nowrap;
+    }
+
+    #toast.show {
+      opacity: 1;
+    }
+
+    /* Subtle portrait hint (non-blocking) */
+    #portrait-hint {
+      display: none;
+      position: absolute;
+      bottom: 48px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 22;
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: rgba(245, 158, 11, 0.18);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+      font-size: 12px;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+
+    @media (orientation: portrait) {
+      #portrait-hint {
+        display: block;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="app" class="mode-game">
+    <!-- 4K Key Lanes -->
+    <div id="pad">
+      <div class="key-lane" data-key="0">
+        <div class="key-label">D</div>
+        <div class="key-pct" id="pct-0">25.0%</div>
+      </div>
+      <div class="key-lane" data-key="1">
+        <div class="key-label">F</div>
+        <div class="key-pct" id="pct-1">25.0%</div>
+      </div>
+      <div class="key-lane" data-key="2">
+        <div class="key-label">J</div>
+        <div class="key-pct" id="pct-2">25.0%</div>
+      </div>
+      <div class="key-lane" data-key="3">
+        <div class="key-label">K</div>
+        <div class="key-pct" id="pct-3">25.0%</div>
+      </div>
+
+      <!-- Draggable Dividers (Edit Mode Only) -->
+      <div class="divider" data-divider="0">
+        <div class="divider-line"></div>
+        <div class="divider-knob"><span></span><span></span><span></span></div>
+        <div class="divider-tag">D | F</div>
+      </div>
+      <div class="divider" data-divider="1">
+        <div class="divider-line"></div>
+        <div class="divider-knob"><span></span><span></span><span></span></div>
+        <div class="divider-tag">中线 F | J</div>
+      </div>
+      <div class="divider" data-divider="2">
+        <div class="divider-line"></div>
+        <div class="divider-knob"><span></span><span></span><span></span></div>
+        <div class="divider-tag">J | K</div>
+      </div>
+    </div>
+
+    <!-- Edit Mode Top Toolbar -->
+    <div id="edit-toolbar">
+      <div class="toolbar-group">
+        <span class="badge">
+          <span class="status-dot" id="edit-dot"></span>
+          <span id="edit-conn-text">连接中</span>
+        </span>
+        <span class="badge" id="edit-rtt-badge">RTT -- ms</span>
+      </div>
+      <div class="toolbar-group">
+        <button class="btn" id="btn-flip" type="button">180° 翻转: 关</button>
+        <button class="btn" id="btn-reset" type="button">重置默认</button>
+        <button class="btn" id="btn-edit-fs" type="button">全屏</button>
+        <button class="btn" id="btn-edit-latency" type="button">延迟测试</button>
+        <button class="btn btn-primary" id="btn-save" type="button">保存并开始</button>
+      </div>
+    </div>
+
+    <!-- Game Mode Tiny Top-Edge Long-Press Pill (Anti-Misclick, stays at visual top when flipped) -->
+    <div id="menu-trigger" role="button" aria-label="长按1.5秒打开菜单">
+      <div id="menu-trigger-fill"></div>
+      <div id="menu-trigger-label">
+        <span class="status-dot" id="game-dot"></span>
+        <span>长按 1.5s 菜单</span>
+      </div>
+    </div>
+
+    <div id="portrait-hint">建议横屏游玩（可点击全屏自动锁定横屏）</div>
+    <div id="toast"></div>
+
+    <!-- Quick Menu Modal (Game Mode) -->
+    <div class="modal-backdrop" id="quick-menu-modal">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div class="modal-title">4K 虚拟键盘菜单</div>
+          <span class="badge">
+            <span class="status-dot" id="menu-dot"></span>
+            <span id="menu-conn-text">未连接</span>
+          </span>
+        </div>
+        <div style="font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+          <span id="menu-rtt-summary">RTT: -- ms | 单程: -- ms</span>
+          <span id="menu-flip-summary">方向: 标准 (0°)</span>
+        </div>
+        <div class="menu-grid">
+          <button class="btn btn-primary" id="btn-enter-edit" type="button">进入编辑模式</button>
+          <button class="btn" id="btn-toggle-fs" type="button">切换全屏</button>
+          <button class="btn" id="btn-open-latency" type="button">延迟测试面板</button>
+          <button class="btn" id="btn-resume-game" type="button">继续游戏</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Latency Test Modal -->
+    <div class="modal-backdrop" id="latency-modal">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div class="modal-title">延迟测试 (Ping / Pong)</div>
+          <span class="badge">
+            <span class="status-dot" id="lat-dot"></span>
+            <span id="lat-conn-text">未连接</span>
+          </span>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-box">
+            <div class="stat-label">当前 RTT</div>
+            <div class="stat-val" id="stat-rtt">-- ms</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">估算单程 (RTT/2)</div>
+            <div class="stat-val" id="stat-oneway">-- ms</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">平均 RTT</div>
+            <div class="stat-val" id="stat-avg">-- ms</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">最小 RTT</div>
+            <div class="stat-val" id="stat-min">-- ms</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">最大 RTT</div>
+            <div class="stat-val" id="stat-max">-- ms</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">抖动 Jitter</div>
+            <div class="stat-val" id="stat-jitter">-- ms</div>
+          </div>
+        </div>
+
+        <div class="burst-box" id="burst-result-box">
+          <strong>高频突发测速 (50x Ping)</strong><br />
+          尚未测试，点击下方按钮发起 50 次连续测速（同步显示于电脑端 CLI）。
+        </div>
+
+        <div class="modal-actions">
+          <button class="btn btn-primary" id="btn-start-burst" type="button">发起 50 次突发测速</button>
+          <button class="btn" id="btn-close-latency" type="button">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      // =========================================================================
+      // Protocol Constants (matches server.py)
+      // =========================================================================
+      const OP_KEY_UP = 0x00;
+      const OP_KEY_DOWN = 0x01;
+      const OP_RELEASE_ALL = 0x02;
+      const OP_PING = 0x10;
+      const OP_PONG = 0x11;
+      const OP_BURST_REQ = 0x12;
+      const OP_BURST_RES = 0x13;
+      const OP_LIVE_STATS = 0x14;
+
+      // Pre-allocated binary frames for zero GC pressure on touch hot path
+      const KEY_UP_FRAMES = [0, 1, 2, 3].map((k) => new Uint8Array([OP_KEY_UP, k]));
+      const KEY_DOWN_FRAMES = [0, 1, 2, 3].map((k) => new Uint8Array([OP_KEY_DOWN, k]));
+      const RELEASE_ALL_FRAME = new Uint8Array([OP_RELEASE_ALL]);
+
+      // =========================================================================
+      // Layout & Persistence Config
+      // =========================================================================
+      const STORAGE_KEY = "rhythm4k_layout_v1";
+      const DEFAULT_SPLITS = [0.25, 0.50, 0.75];
+      const MIN_LANE_WIDTH = 0.10; // 10% minimum width per key
+      const CENTER_SNAP_EPS = 0.008;
+      const LONG_PRESS_MS = 1500;
+
+      // =========================================================================
+      // State
+      // =========================================================================
+      let mode = "game"; // "game" | "edit"
+      let splits = [...DEFAULT_SPLITS];
+      let isFlipped = false;
+
+      // Strict multi-touch tracking: Touch.identifier -> keyIndex (0..3)
+      const activeTouches = new Map();
+      const keyTouchCounts = [0, 0, 0, 0];
+
+      // Desktop mouse testing fallback (strictly ignored right after touch)
+      let activeMouseKey = -1;
+      let lastTouchTimestamp = 0;
+
+      // Edit mode divider dragging
+      let draggingDivider = -1;
+      let draggingPointerId = -1;
+
+      // WebSocket state
+      let ws = null;
+      let wsConnected = false;
+      let reconnectDelay = 500;
+      let reconnectTimer = null;
+
+      // Wake Lock
+      let wakeLockSentinel = null;
+
+      // Latency display state
+      const liveStats = {
+        rtt: null,
+        avg: null,
+        min: null,
+        max: null,
+        jitter: null,
+      };
+
+      // =========================================================================
+      // DOM References
+      // =========================================================================
+      const appEl = document.getElementById("app");
+      const padEl = document.getElementById("pad");
+      const laneEls = Array.from(document.querySelectorAll(".key-lane"));
+      const pctEls = [0, 1, 2, 3].map((i) => document.getElementById(`pct-${i}`));
+      const dividerEls = Array.from(document.querySelectorAll(".divider"));
+
+      const btnFlip = document.getElementById("btn-flip");
+      const btnReset = document.getElementById("btn-reset");
+      const btnSave = document.getElementById("btn-save");
+      const btnEditFs = document.getElementById("btn-edit-fs");
+      const btnEditLatency = document.getElementById("btn-edit-latency");
+
+      const menuTrigger = document.getElementById("menu-trigger");
+      const menuTriggerFill = document.getElementById("menu-trigger-fill");
+
+      const quickMenuModal = document.getElementById("quick-menu-modal");
+      const latencyModal = document.getElementById("latency-modal");
+
+      const btnEnterEdit = document.getElementById("btn-enter-edit");
+      const btnToggleFs = document.getElementById("btn-toggle-fs");
+      const btnOpenLatency = document.getElementById("btn-open-latency");
+      const btnResumeGame = document.getElementById("btn-resume-game");
+      const btnStartBurst = document.getElementById("btn-start-burst");
+      const btnCloseLatency = document.getElementById("btn-close-latency");
+
+      const statusDots = [
+        document.getElementById("game-dot"),
+        document.getElementById("edit-dot"),
+        document.getElementById("menu-dot"),
+        document.getElementById("lat-dot"),
+      ];
+      const connTexts = [
+        document.getElementById("edit-conn-text"),
+        document.getElementById("menu-conn-text"),
+        document.getElementById("lat-conn-text"),
+      ];
+
+      const editRttBadge = document.getElementById("edit-rtt-badge");
+      const menuRttSummary = document.getElementById("menu-rtt-summary");
+      const menuFlipSummary = document.getElementById("menu-flip-summary");
+
+      const statRtt = document.getElementById("stat-rtt");
+      const statOneway = document.getElementById("stat-oneway");
+      const statAvg = document.getElementById("stat-avg");
+      const statMin = document.getElementById("stat-min");
+      const statMax = document.getElementById("stat-max");
+      const statJitter = document.getElementById("stat-jitter");
+      const burstResultBox = document.getElementById("burst-result-box");
+      const toastEl = document.getElementById("toast");
+
+      let toastTimer = null;
+      function showToast(msg, duration = 2200) {
+        toastEl.textContent = msg;
+        toastEl.classList.add("show");
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove("show"), duration);
+      }
+
+      // =========================================================================
+      // Settings Load / Save
+      // =========================================================================
+      function isValidSplits(arr) {
+        if (!Array.isArray(arr) || arr.length !== 3) return false;
+        const [s0, s1, s2] = arr;
+        if (![s0, s1, s2].every((v) => typeof v === "number" && Number.isFinite(v))) {
+          return false;
+        }
+        return (
+          s0 >= MIN_LANE_WIDTH - 1e-6 &&
+          s1 - s0 >= MIN_LANE_WIDTH - 1e-6 &&
+          s2 - s1 >= MIN_LANE_WIDTH - 1e-6 &&
+          1 - s2 >= MIN_LANE_WIDTH - 1e-6
+        );
+      }
+
+      function loadSettings() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return false;
+          const parsed = JSON.parse(raw);
+          if (parsed && isValidSplits(parsed.splits)) {
+            splits = parsed.splits.map(Number);
+          }
+          if (parsed && typeof parsed.isFlipped === "boolean") {
+            isFlipped = parsed.isFlipped;
+          }
+          return true;
+        } catch {
+          return false;
+        }
+      }
+
+      function saveSettings() {
+        try {
+          localStorage.setItem(
+            STORAGE_KEY,
+            JSON.stringify({ splits, isFlipped })
+          );
+        } catch {
+          // Ignore storage quota / private mode failures
+        }
+      }
+
+      // =========================================================================
+      // Layout & 180° Flip Coordinate Mapping
+      // =========================================================================
+      function applyLayout() {
+        const bounds = [0, splits[0], splits[1], splits[2], 1];
+        for (let i = 0; i < 4; i++) {
+          const leftPct = bounds[i] * 100;
+          const widthPct = (bounds[i + 1] - bounds[i]) * 100;
+          laneEls[i].style.left = `${leftPct.toFixed(4)}%`;
+          laneEls[i].style.width = `${widthPct.toFixed(4)}%`;
+          pctEls[i].textContent = `${widthPct.toFixed(1)}%`;
+        }
+        for (let d = 0; d < 3; d++) {
+          dividerEls[d].style.left = `${(splits[d] * 100).toFixed(4)}%`;
+        }
+      }
+
+      function applyFlip() {
+        appEl.classList.toggle("flipped", isFlipped);
+        btnFlip.textContent = isFlipped ? "180° 翻转: 开" : "180° 翻转: 关";
+        btnFlip.classList.toggle("btn-active", isFlipped);
+        menuFlipSummary.textContent = isFlipped ? "方向: 已翻转 (180°)" : "方向: 标准 (0°)";
+      }
+
+      function setMode(nextMode) {
+        releaseAllKeys(true);
+        draggingDivider = -1;
+        draggingPointerId = -1;
+        mode = nextMode;
+        appEl.classList.toggle("mode-edit", mode === "edit");
+        appEl.classList.toggle("mode-game", mode === "game");
+        if (mode === "edit") {
+          closeAllModals();
+        }
+      }
+
+      /**
+       * Converts viewport clientX into logical normalized X in [0, 1] inside #pad.
+       * When #app is rotated 180deg via CSS, viewport X runs opposite to logical X,
+       * so we invert using (rect.right - clientX) / rect.width.
+       */
+      function clientToNormalizedX(clientX) {
+        const rect = padEl.getBoundingClientRect();
+        if (rect.width <= 0) return 0;
+        const nx = isFlipped
+          ? (rect.right - clientX) / rect.width
+          : (clientX - rect.left) / rect.width;
+        return Math.max(0, Math.min(1, nx));
+      }
+
+      function keyIndexFromClientX(clientX) {
+        const nx = clientToNormalizedX(clientX);
+        if (nx < splits[0]) return 0;
+        if (nx < splits[1]) return 1;
+        if (nx < splits[2]) return 2;
+        return 3;
+      }
+
+      // =========================================================================
+      // WebSocket Client & Binary Protocol
+      // =========================================================================
+      function setConnUI(state) {
+        statusDots.forEach((dot) => {
+          dot.classList.remove("connected", "connecting");
+          if (state === "connected") dot.classList.add("connected");
+          else if (state === "connecting") dot.classList.add("connecting");
+        });
+        const label =
+          state === "connected" ? "已连接" : state === "connecting" ? "连接中..." : "已断开";
+        connTexts.forEach((el) => {
+          el.textContent = label;
+        });
+      }
+
+      function sendRaw(frame) {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(frame);
+        }
+      }
+
+      function connectWS() {
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+        setConnUI("connecting");
+        const proto = location.protocol === "https:" ? "wss://" : "ws://";
+        const url = `${proto}${location.host}/ws`;
+
+        try {
+          ws = new WebSocket(url);
+        } catch {
+          scheduleReconnect();
+          return;
+        }
+
+        ws.binaryType = "arraybuffer";
+
+        ws.onopen = () => {
+          wsConnected = true;
+          reconnectDelay = 500;
+          setConnUI("connected");
+        };
+
+        ws.onmessage = (event) => {
+          if (!(event.data instanceof ArrayBuffer)) return;
+          const bytes = new Uint8Array(event.data);
+          if (bytes.length === 0) return;
+          const op = bytes[0];
+
+          // Server Ping -> immediate zero-overhead Pong echo
+          if (op === OP_PING && bytes.length >= 11) {
+            bytes[0] = OP_PONG;
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(bytes);
+            }
+            return;
+          }
+
+          // Live periodic latency stats from server
+          if (op === OP_LIVE_STATS && bytes.length >= 21) {
+            const view = new DataView(event.data);
+            liveStats.rtt = view.getUint32(1, false) / 1000;
+            liveStats.avg = view.getUint32(5, false) / 1000;
+            liveStats.min = view.getUint32(9, false) / 1000;
+            liveStats.max = view.getUint32(13, false) / 1000;
+            liveStats.jitter = view.getUint32(17, false) / 1000;
+            renderLatencyStats();
+            return;
+          }
+
+          // High-frequency burst test result from server
+          if (op === OP_BURST_RES && bytes.length >= 27) {
+            const view = new DataView(event.data);
+            const count = view.getUint16(1, false);
+            const minMs = view.getUint32(3, false) / 1000;
+            const avgMs = view.getUint32(7, false) / 1000;
+            const p50Ms = view.getUint32(11, false) / 1000;
+            const p95Ms = view.getUint32(15, false) / 1000;
+            const maxMs = view.getUint32(19, false) / 1000;
+            const jitMs = view.getUint32(23, false) / 1000;
+
+            burstResultBox.innerHTML =
+              `<strong>高频突发测速结果 (n=${count})</strong><br />` +
+              `P50: <strong>${p50Ms.toFixed(2)} ms</strong> &nbsp;|&nbsp; ` +
+              `P95: <strong>${p95Ms.toFixed(2)} ms</strong> &nbsp;|&nbsp; ` +
+              `Max: <strong>${maxMs.toFixed(2)} ms</strong><br />` +
+              `Avg: ${avgMs.toFixed(2)} ms &nbsp;|&nbsp; ` +
+              `Min: ${minMs.toFixed(2)} ms &nbsp;|&nbsp; ` +
+              `Jitter: ${jitMs.toFixed(2)} ms &nbsp;|&nbsp; ` +
+              `估算单程(P50/2): ${(p50Ms / 2).toFixed(2)} ms`;
+            btnStartBurst.disabled = false;
+            btnStartBurst.textContent = "发起 50 次突发测速";
+            return;
+          }
+        };
+
+        ws.onclose = () => {
+          wsConnected = false;
+          releaseAllKeys(false);
+          setConnUI("disconnected");
+          scheduleReconnect();
+        };
+
+        ws.onerror = () => {
+          // onclose handles cleanup and reconnect
+        };
+      }
+
+      function scheduleReconnect() {
+        if (reconnectTimer) return;
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          connectWS();
+        }, reconnectDelay);
+        reconnectDelay = Math.min(2000, reconnectDelay + 300);
+      }
+
+      function fmtMs(v) {
+        return v === null ? "-- ms" : `${v.toFixed(2)} ms`;
+      }
+
+      function renderLatencyStats() {
+        const oneWay = liveStats.rtt !== null ? liveStats.rtt / 2 : null;
+        statRtt.textContent = fmtMs(liveStats.rtt);
+        statOneway.textContent = fmtMs(oneWay);
+        statAvg.textContent = fmtMs(liveStats.avg);
+        statMin.textContent = fmtMs(liveStats.min);
+        statMax.textContent = fmtMs(liveStats.max);
+        statJitter.textContent = fmtMs(liveStats.jitter);
+
+        editRttBadge.textContent = `RTT ${fmtMs(liveStats.rtt)}`;
+        menuRttSummary.textContent = `RTT: ${fmtMs(liveStats.rtt)} | 单程: ${fmtMs(oneWay)}`;
+      }
+
+      // =========================================================================
+      // Strict Multi-Touch Key Tracking (Game Mode Only)
+      // =========================================================================
+      function pressKeyRef(keyId) {
+        keyTouchCounts[keyId] += 1;
+        if (keyTouchCounts[keyId] === 1) {
+          // Send network packet FIRST before touching DOM for lowest latency
+          sendRaw(KEY_DOWN_FRAMES[keyId]);
+          laneEls[keyId].classList.add("pressed");
+        }
+      }
+
+      function releaseKeyRef(keyId) {
+        if (keyTouchCounts[keyId] <= 0) return;
+        keyTouchCounts[keyId] -= 1;
+        if (keyTouchCounts[keyId] === 0) {
+          sendRaw(KEY_UP_FRAMES[keyId]);
+          laneEls[keyId].classList.remove("pressed");
+        }
+      }
+
+      function releaseAllKeys(notifyServer = true) {
+        activeTouches.clear();
+        activeMouseKey = -1;
+        let anyPressed = false;
+        for (let k = 0; k < 4; k++) {
+          if (keyTouchCounts[k] > 0) {
+            anyPressed = true;
+            keyTouchCounts[k] = 0;
+          }
+          laneEls[k].classList.remove("pressed");
+        }
+        if (notifyServer && (anyPressed || wsConnected)) {
+          sendRaw(RELEASE_ALL_FRAME);
+        }
+      }
+
+      function isAnyModalOpen() {
+        return quickMenuModal.classList.contains("open") || latencyModal.classList.contains("open");
+      }
+
+      padEl.addEventListener(
+        "touchstart",
+        (e) => {
+          lastTouchTimestamp = performance.now();
+          ensureWakeLock();
+          if (mode !== "game" || isAnyModalOpen()) return;
+          if (e.target && e.target.closest("#menu-trigger")) return;
+
+          e.preventDefault();
+          const changed = e.changedTouches;
+          for (let i = 0; i < changed.length; i++) {
+            const t = changed[i];
+            const id = t.identifier;
+            // Defensive cleanup if browser ever reuses an active identifier
+            if (activeTouches.has(id)) {
+              releaseKeyRef(activeTouches.get(id));
+              activeTouches.delete(id);
+            }
+            const keyId = keyIndexFromClientX(t.clientX);
+            activeTouches.set(id, keyId);
+            pressKeyRef(keyId);
+          }
+        },
+        { passive: false }
+      );
+
+      padEl.addEventListener(
+        "touchmove",
+        (e) => {
+          if (mode === "game" && !isAnyModalOpen()) {
+            e.preventDefault();
+          }
+        },
+        { passive: false }
+      );
+
+      function handleTouchEndOrCancel(e) {
+        lastTouchTimestamp = performance.now();
+        if (mode !== "game") return;
+        e.preventDefault();
+        const changed = e.changedTouches;
+        for (let i = 0; i < changed.length; i++) {
+          const id = changed[i].identifier;
+          if (!activeTouches.has(id)) continue;
+          const keyId = activeTouches.get(id);
+          activeTouches.delete(id);
+          releaseKeyRef(keyId);
+        }
+      }
+
+      padEl.addEventListener("touchend", handleTouchEndOrCancel, { passive: false });
+      padEl.addEventListener("touchcancel", handleTouchEndOrCancel, { passive: false });
+
+      // Optional single-key mouse preview on desktop (ignored if touch happened recently)
+      padEl.addEventListener("mousedown", (e) => {
+        if (performance.now() - lastTouchTimestamp < 600) return;
+        if (mode !== "game" || isAnyModalOpen() || e.button !== 0) return;
+        const keyId = keyIndexFromClientX(e.clientX);
+        activeMouseKey = keyId;
+        pressKeyRef(keyId);
+      });
+
+      window.addEventListener("mouseup", () => {
+        if (activeMouseKey !== -1) {
+          const k = activeMouseKey;
+          activeMouseKey = -1;
+          releaseKeyRef(k);
+        }
+      });
+
+      // =========================================================================
+      // Edit Mode Divider Dragging (Locked Completely in Game Mode)
+      // =========================================================================
+      dividerEls.forEach((divEl) => {
+        const divIdx = Number(divEl.dataset.divider);
+
+        divEl.addEventListener("pointerdown", (e) => {
+          if (mode !== "edit") return;
+          e.preventDefault();
+          e.stopPropagation();
+          draggingDivider = divIdx;
+          draggingPointerId = e.pointerId;
+          divEl.classList.add("dragging");
+          try {
+            divEl.setPointerCapture(e.pointerId);
+          } catch {}
+        });
+
+        divEl.addEventListener("pointermove", (e) => {
+          if (mode !== "edit" || draggingDivider !== divIdx || e.pointerId !== draggingPointerId) {
+            return;
+          }
+          e.preventDefault();
+          let nx = clientToNormalizedX(e.clientX);
+
+          if (divIdx === 0) {
+            nx = Math.max(MIN_LANE_WIDTH, Math.min(splits[1] - MIN_LANE_WIDTH, nx));
+          } else if (divIdx === 1) {
+            const minBound = splits[0] + MIN_LANE_WIDTH;
+            const maxBound = splits[2] - MIN_LANE_WIDTH;
+            nx = Math.max(minBound, Math.min(maxBound, nx));
+            if (Math.abs(nx - 0.5) < CENTER_SNAP_EPS && 0.5 >= minBound && 0.5 <= maxBound) {
+              nx = 0.5;
+            }
+          } else if (divIdx === 2) {
+            nx = Math.max(splits[1] + MIN_LANE_WIDTH, Math.min(1 - MIN_LANE_WIDTH, nx));
+          }
+
+          splits[divIdx] = nx;
+          applyLayout();
+        });
+
+        function endDividerDrag(e) {
+          if (draggingDivider !== divIdx || e.pointerId !== draggingPointerId) return;
+          divEl.classList.remove("dragging");
+          try {
+            divEl.releasePointerCapture(e.pointerId);
+          } catch {}
+          draggingDivider = -1;
+          draggingPointerId = -1;
+        }
+
+        divEl.addEventListener("pointerup", endDividerDrag);
+        divEl.addEventListener("pointercancel", endDividerDrag);
+      });
+
+      // =========================================================================
+      // Game Mode Top-Edge Long-Press Entry (1.5s Anti-Misclick)
+      // =========================================================================
+      let holdRaf = null;
+      let holdStart = 0;
+      let holdActive = false;
+
+      function cancelHold() {
+        holdActive = false;
+        if (holdRaf !== null) {
+          cancelAnimationFrame(holdRaf);
+          holdRaf = null;
+        }
+        menuTriggerFill.style.width = "0%";
+      }
+
+      function stepHold(now) {
+        if (!holdActive || mode !== "game") {
+          cancelHold();
+          return;
+        }
+        const elapsed = now - holdStart;
+        const ratio = Math.min(1, elapsed / LONG_PRESS_MS);
+        menuTriggerFill.style.width = `${(ratio * 100).toFixed(1)}%`;
+        if (ratio >= 1) {
+          cancelHold();
+          if (navigator.vibrate) {
+            try { navigator.vibrate(25); } catch {}
+          }
+          releaseAllKeys(true);
+          openQuickMenu();
+          return;
+        }
+        holdRaf = requestAnimationFrame(stepHold);
+      }
+
+      function startHold(e) {
+        if (mode !== "game") return;
+        e.preventDefault();
+        e.stopPropagation();
+        ensureWakeLock();
+        if (holdActive) return;
+        holdActive = true;
+        holdStart = performance.now();
+        holdRaf = requestAnimationFrame(stepHold);
+      }
+
+      function stopHold(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        cancelHold();
+      }
+
+      menuTrigger.addEventListener("touchstart", startHold, { passive: false });
+      menuTrigger.addEventListener("touchend", stopHold, { passive: false });
+      menuTrigger.addEventListener("touchcancel", stopHold, { passive: false });
+      menuTrigger.addEventListener("mousedown", startHold);
+      menuTrigger.addEventListener("mouseup", stopHold);
+      menuTrigger.addEventListener("mouseleave", cancelHold);
+
+      // =========================================================================
+      // Modals, Buttons, Fullscreen & Wake Lock
+      // =========================================================================
+      function openQuickMenu() {
+        quickMenuModal.classList.add("open");
+      }
+
+      function openLatencyModal() {
+        quickMenuModal.classList.remove("open");
+        latencyModal.classList.add("open");
+      }
+
+      function closeAllModals() {
+        quickMenuModal.classList.remove("open");
+        latencyModal.classList.remove("open");
+      }
+
+      async function ensureWakeLock() {
+        if (!("wakeLock" in navigator) || wakeLockSentinel !== null) return;
+        try {
+          wakeLockSentinel = await navigator.wakeLock.request("screen");
+          wakeLockSentinel.addEventListener("release", () => {
+            wakeLockSentinel = null;
+          });
+        } catch {
+          // Ignore when unsupported or non-secure HTTP LAN origin restricts Wake Lock
+        }
+      }
+
+      async function toggleFullscreen() {
+        const doc = document;
+        const el = doc.documentElement;
+        try {
+          if (!doc.fullscreenElement && !doc.webkitFullscreenElement) {
+            if (el.requestFullscreen) {
+              await el.requestFullscreen({ navigationUI: "hide" });
+            } else if (el.webkitRequestFullscreen) {
+              el.webkitRequestFullscreen();
+            }
+            if (screen.orientation && screen.orientation.lock) {
+              screen.orientation.lock("landscape").catch(() => {});
+            }
+            await ensureWakeLock();
+          } else {
+            if (doc.exitFullscreen) {
+              await doc.exitFullscreen();
+            } else if (doc.webkitExitFullscreen) {
+              doc.webkitExitFullscreen();
+            }
+          }
+        } catch {
+          showToast("当前浏览器不支持自动全屏，可尝试“添加到主屏幕”");
+        }
+      }
+
+      // Edit toolbar buttons
+      btnFlip.addEventListener("click", () => {
+        if (mode !== "edit") return;
+        isFlipped = !isFlipped;
+        applyFlip();
+      });
+
+      btnReset.addEventListener("click", () => {
+        if (mode !== "edit") return;
+        splits = [...DEFAULT_SPLITS];
+        isFlipped = false;
+        applyLayout();
+        applyFlip();
+        showToast("已恢复默认均分布局与方向");
+      });
+
+      btnSave.addEventListener("click", () => {
+        if (mode !== "edit") return;
+        saveSettings();
+        setMode("game");
+        showToast("布局已保存，进入游戏模式");
+      });
+
+      btnEditFs.addEventListener("click", toggleFullscreen);
+      btnEditLatency.addEventListener("click", openLatencyModal);
+
+      // Quick menu buttons
+      btnEnterEdit.addEventListener("click", () => setMode("edit"));
+      btnToggleFs.addEventListener("click", async () => {
+        await toggleFullscreen();
+        closeAllModals();
+      });
+      btnOpenLatency.addEventListener("click", openLatencyModal);
+      btnResumeGame.addEventListener("click", closeAllModals);
+
+      // Latency modal buttons
+      btnStartBurst.addEventListener("click", () => {
+        if (!wsConnected) {
+          showToast("未连接到电脑服务端");
+          return;
+        }
+        btnStartBurst.disabled = true;
+        btnStartBurst.textContent = "测速中 (50x)...";
+        burstResultBox.innerHTML = "<strong>高频突发测速进行中...</strong><br />请稍候（约 0.1~1 秒）";
+        const req = new Uint8Array([OP_BURST_REQ, 0x00, 50]);
+        sendRaw(req);
+      });
+
+      btnCloseLatency.addEventListener("click", closeAllModals);
+
+      // Global gesture / context-menu / safety guards
+      document.addEventListener("contextmenu", (e) => e.preventDefault());
+      document.addEventListener("selectstart", (e) => e.preventDefault());
+      document.addEventListener("gesturestart", (e) => e.preventDefault());
+      document.addEventListener("gesturechange", (e) => e.preventDefault());
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+          cancelHold();
+          releaseAllKeys(true);
+        } else {
+          ensureWakeLock();
+        }
+      });
+
+      window.addEventListener("blur", () => {
+        cancelHold();
+        releaseAllKeys(true);
+      });
+
+      window.addEventListener("pagehide", () => {
+        releaseAllKeys(true);
+      });
+
+      // =========================================================================
+      // Init
+      // =========================================================================
+      const hadSaved = loadSettings();
+      applyLayout();
+      applyFlip();
+      setMode("game");
+      connectWS();
+      ensureWakeLock();
+      showToast(
+        hadSaved ? "已加载上次布局 · 长按顶部 1.5s 打开菜单" : "长按顶部边缘 1.5 秒可调整布局 / 180°翻转",
+        3000
+      );
+    })();
+  </script>
+</body>
+</html>
