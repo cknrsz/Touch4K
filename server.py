@@ -1008,6 +1008,26 @@ class RhythmKeyboardServer:
         self._loop = asyncio.get_running_loop()
         atexit.register(self.injector.release_all)
 
+        try:
+            server_ctx = serve(
+                self.ws_handler,
+                self.host,
+                self.port,
+                process_request=self.process_request,
+                compression=None,
+                ping_interval=None,
+                max_size=4096,
+            )
+            ws_server = await server_ctx.__aenter__()
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 10048 or exc.errno in (98, 10048):
+                print(f"[错误] 端口 {self.port} 已被占用！")
+                print("       可能已有一个服务端窗口在后台运行，请先关闭旧的服务端窗口。")
+                print(f"       如需同时运行或更换端口，请执行: start.bat --port {self.port + 1}")
+            else:
+                print(f"[错误] 无法监听 {self.host}:{self.port} ({exc})")
+            sys.exit(1)
+
         if self.enable_adb:
             self._adb_daemon = AdbAutoReverseDaemon(
                 port=self.port,
@@ -1020,16 +1040,7 @@ class RhythmKeyboardServer:
         hotkey_task = asyncio.create_task(self._hotkey_loop())
 
         try:
-            async with serve(
-                self.ws_handler,
-                self.host,
-                self.port,
-                process_request=self.process_request,
-                compression=None,
-                ping_interval=None,
-                max_size=4096,
-            ):
-                await self._stop_event.wait()
+            await self._stop_event.wait()
         finally:
             self._stop_event.set()
             if self._adb_daemon is not None:
@@ -1042,6 +1053,7 @@ class RhythmKeyboardServer:
                     await t
                 except asyncio.CancelledError:
                     pass
+            await server_ctx.__aexit__(None, None, None)
             if self._is_tty and self._ansi_ok:
                 sys.stdout.write("\x1b[?25h\n已安全退出，所有按键已释放。\n")
                 sys.stdout.flush()
